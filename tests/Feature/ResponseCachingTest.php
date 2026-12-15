@@ -2,7 +2,8 @@
 
 declare(strict_types=1);
 
-use CraftCms\Cms\Cache\Caches;
+use CraftCms\Cms\Support\Facades\CacheDependencyCollector;
+use CraftCms\DependencyAwareCache\Dependency\TagDependency;
 use CraftCms\HttpCache\Facades\HttpCache;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
@@ -39,8 +40,8 @@ it('serves complete GET responses after a first HEAD request', function () {
 
 it('reads responses back from a cache store resolved before the plugin registered', function () {
     config()->set('craft.static-cache.store', 'file');
-    /** Applications restrict cache unserialization; Testbench leaves it unrestricted. */
-    config()->set('cache.serializable_classes', []);
+    // Craft has registered TagDependency, but the plugin hasn't registered CachedResponse yet.
+    config()->set('cache.serializable_classes', [TagDependency::class]);
 
     Cache::forgetDriver('file');
     Cache::store('file')->flush();
@@ -90,11 +91,11 @@ it('does not share responses forbidden by cache-control', function (string $poli
 it('expires at the collected Craft deadline without publishing a timeless file', function () {
     $renders = 0;
     $expiring = false;
-    Route::middleware('craft.web')->get('response-expiry', function () use (&$renders, &$expiring) {
+    Route::middleware(['craft', 'craft.web'])->get('response-expiry', function () use (&$renders, &$expiring) {
         if ($expiring) {
-            app(Caches::class)->addExpiryDate(now()->addSeconds(60));
-            app(Caches::class)->addExpiryDate(now()->addSeconds(10));
-            app(Caches::class)->addExpiryDate(now()->addSeconds(90));
+            CacheDependencyCollector::addExpiryDate(now()->addSeconds(60));
+            CacheDependencyCollector::addExpiryDate(now()->addSeconds(10));
+            CacheDependencyCollector::addExpiryDate(now()->addSeconds(90));
         }
 
         return response('<html>version '.++$renders.'</html>', headers: ['Cache-Control' => 'public']);
@@ -110,8 +111,6 @@ it('expires at the collected Craft deadline without publishing a timeless file',
     $this->travel(9)->seconds();
     $this->get('/response-expiry')->assertHeader('X-Static-Cache', 'HIT')->assertSee('version 2');
     $this->travel(1)->seconds();
-    // Laravel keeps scoped instances, such as the response cache info and its expiry, between test requests.
-    app()->forgetScopedInstances();
     $this->get('/response-expiry')->assertHeader('X-Static-Cache', 'MISS')->assertSee('version 3');
 
     expect(app(CacheEntryRepository::class)->all()->first()->filePath)->toBeNull();
@@ -145,8 +144,8 @@ it('does not cache a render invalidated before its dependencies are registered',
     $invalidate = true;
     $content = 'old content';
 
-    Route::middleware('craft.web')->get('response-race', function () use (&$invalidate, &$content) {
-        app(Caches::class)->addTags(['response-race-entry']);
+    Route::middleware(['craft', 'craft.web'])->get('response-race', function () use (&$invalidate, &$content) {
+        CacheDependencyCollector::addTags(['response-race-entry']);
         $response = response('<html>'.$content.'</html>', headers: ['Cache-Control' => 'public']);
 
         if ($invalidate) {
@@ -166,14 +165,13 @@ it('does not cache a render invalidated before its dependencies are registered',
     $this->get('/response-race')->assertHeader('X-Static-Cache', 'HIT')->assertSee('updated content');
 });
 
-it('stores the tags added through the response cache info', function () {
-    Route::middleware('craft.web')->get('response-tagged', function () {
-        app(Caches::class)->addTags(['element::response-tagged']);
-        app(Caches::class)->addTags(['from-php']);
+it('stores tags collected from PHP and cached Twig blocks', function () {
+    Route::middleware(['craft', 'craft.web'])->get('response-tagged', function () {
+        CacheDependencyCollector::addTags(['element::response-tagged', 'from-php']);
 
         return response(
             renderString(
-                "{% cache globally using key 'response-tagged' %}{% do app('CraftCms\\\\Cms\\\\Cache\\\\Caches').addTags(['from-twig']) %}{% endcache %}<html>tagged</html>",
+                "{% cache globally using key 'response-tagged' %}{% do CacheDependencyCollector.addTags(['from-twig']) %}{% endcache %}<html>tagged</html>",
             ),
             headers: ['Cache-Control' => 'public'],
         );
@@ -181,7 +179,6 @@ it('stores the tags added through the response cache info', function () {
 
     // The second render takes `from-twig` from the template cache.
     foreach ([1, 2] as $render) {
-        app()->forgetScopedInstances();
         $this->get('/response-tagged')->assertHeader('X-Static-Cache', 'MISS');
 
         expect(app(CacheEntryRepository::class)->all()->first()->tags)
@@ -195,8 +192,8 @@ it('stores the tags added through the response cache info', function () {
 
 it('purges entries through the static-cache HTTP cache client', function () {
     foreach (['nav', 'footer'] as $tag) {
-        Route::middleware('craft.web')->get("response-{$tag}", function () use ($tag) {
-            app(Caches::class)->addTags([$tag]);
+        Route::middleware(['craft', 'craft.web'])->get("response-{$tag}", function () use ($tag) {
+            CacheDependencyCollector::addTags([$tag]);
 
             return response("<html>{$tag}</html>", headers: ['Cache-Control' => 'public']);
         });
@@ -204,8 +201,6 @@ it('purges entries through the static-cache HTTP cache client', function () {
 
     $warm = function (): void {
         foreach (['/response-nav', '/response-footer'] as $uri) {
-            // Laravel keeps scoped instances, such as the response cache info, between test requests.
-            app()->forgetScopedInstances();
             $this->get($uri);
         }
     };

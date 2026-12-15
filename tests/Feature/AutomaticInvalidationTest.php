@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-use CraftCms\Cms\Cache\Caches;
 use CraftCms\Cms\Entry\Data\EntryType;
 use CraftCms\Cms\Entry\Elements\Entry;
 use CraftCms\Cms\Section\Data\Section;
 use CraftCms\Cms\Section\Data\SectionSiteSettings;
 use CraftCms\Cms\Section\Enums\SectionType;
+use CraftCms\Cms\Support\Facades\CacheDependencyCollector;
 use CraftCms\Cms\Support\Facades\ElementCaches;
 use CraftCms\Cms\Support\Facades\Elements;
 use CraftCms\Cms\Support\Facades\EntryTypes;
@@ -78,8 +78,8 @@ it('invalidates cached entry pages when the entry is saved again', function () {
     // Send the invalidations the setup queued, which would otherwise clear the page after the first request.
     HttpCache::sendInvalidations();
 
-    Route::middleware('craft.web')->get($path, function () use ($entry) {
-        app(Caches::class)->addElement($entry);
+    Route::middleware(['craft', 'craft.web'])->get($path, function () use ($entry) {
+        CacheDependencyCollector::addElement($entry);
 
         return response('<html>Example post</html>', 200, [
             'Content-Type' => 'text/html; charset=UTF-8',

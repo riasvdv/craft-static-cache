@@ -73,9 +73,9 @@ Once `enabled` is set to `true`, the package will cache anonymous `GET` site req
 
 Requests are not cached when they are action requests, preview requests, tokenized requests, authenticated requests, or match an excluded URI pattern. Responses are not cached when they are not `200` responses, set cookies, are non-HTML responses, or include `private`, `no-store`, or `no-cache` in `Cache-Control`. Laravel responses default to private; explicitly mark public pages with `Cache-Control: public` in the response or in middleware that runs inside the static cache middleware.
 
-These rules live in `Rias\CraftStaticCache\Http\StaticCacheProfile`, which extends Craft's `DefaultCacheProfile` and applies only to the static cache. To change them, bind your own subclass of it.
+These rules live in `Rias\CraftStaticCache\Http\StaticCacheProfile`. To change them, bind your own subclass. The static cache accepts public responses without an explicit lifetime.
 
-Cached entries are tagged with Craft element cache dependencies and the tags added with Craft's `Caches::addTags()`, and expire at the earliest collected Craft deadline. When Craft invalidates element caches, related static cache entries are cleared as well. A render that overlaps an invalidation is not cached.
+Craft site routes use both `craft` and `craft.web`. The `craft` group collects tags and expiry dates. The plugin reads them from `ResponseCacheability` in `craft.web`. Cached pages expire at the earliest collected deadline. The plugin skips renders that overlap an invalidation.
 
 The `locks.store` cache store must support atomic locks and be shared by all web and worker processes. Without atomic locks, new responses are not cached. Use the same store configuration on every application instance.
 
@@ -179,14 +179,14 @@ When query parameters are ignored, all query-string variants can resolve to the 
 
 ## Invalidation
 
-Craft Static Cache tracks the element cache tags collected while a page is rendered, plus any tags added with Craft's `Caches::addTags()`.
+Craft Static Cache tracks element tags and custom tags added with `CacheDependencyCollector::addTags()` while a page renders. Call `CacheInvalidator::invalidateTags()` when the content behind a custom tag changes.
 
-When Craft invalidates element caches, Craft's HTTP cache package sends the element tags to the plugin's `static-cache` client after the request, command or job, and cached pages with matching tags are cleared. This removes both the Laravel cache entry and any published static file.
+After the request, command or job, Craft's HTTP cache package sends invalidated tags to the plugin's `static-cache` client. The plugin removes the Laravel cache entry and any published static file for each matching page.
 
-The plugin also adds a `static-cache` client to Craft's HTTP cache clients, so you can purge it like a proxy or CDN:
+To purge only the static cache, use its client directly:
 
 ```php
-use CraftCms\Cms\Support\Facades\HttpCache;
+use CraftCms\HttpCache\Facades\HttpCache;
 
 HttpCache::invalidator('static-cache')->invalidateTags(['nav'])->flush();
 HttpCache::invalidator('static-cache')->invalidatePath('https://example.test/news')->flush();
