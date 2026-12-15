@@ -12,12 +12,13 @@
     "require": {
         "ext-uri": "*",
         "php": "^8.5",
-        "craftcms/cms": "dev-timkelty/http-cache",
+        "craftcms/cms": "dev-timkelty/http-cache#e5b63903898897b6af9a4a905ae89bade392705e",
         "craftcms/cms-assets": "6.x-dev as dev-timkelty/http-cache",
         "craftcms/http-cache": "dev-main"
     },
     "require-dev": {
         "carthage-software/mago": "^1.26",
+        "laravel/framework": "<13.47",
         "nunomaduro/collision": "^8.1.1",
         "orchestra/testbench": "^11.0",
         "pestphp/pest": "^4.0",
