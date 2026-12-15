@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use CraftCms\Cms\Support\Facades\CacheDependencyCollector;
+use CraftCms\Cms\Support\Facades\ResponseHeaders;
 use CraftCms\DependencyAwareCache\Dependency\TagDependency;
 use CraftCms\HttpCache\Facades\HttpCache;
 use Illuminate\Support\Facades\Cache;
@@ -25,7 +26,9 @@ afterEach(function () {
 });
 
 it('serves complete GET responses after a first HEAD request', function () {
-    Route::middleware('craft.web')->get('response-head', fn () => response('<html>complete</html>', headers: [
+    Route::middleware(
+        'craft.web',
+    )->withLazySession()->get('response-head', fn () => response('<html>complete</html>', headers: [
         'Cache-Control' => 'public',
     ]));
 
@@ -48,7 +51,9 @@ it('reads responses back from a cache store resolved before the plugin registere
 
     StaticCache::getInstance()->register();
 
-    Route::middleware('craft.web')->get('response-early-store', fn () => response('<html>early</html>', headers: [
+    Route::middleware(
+        'craft.web',
+    )->withLazySession()->get('response-early-store', fn () => response('<html>early</html>', headers: [
         'Cache-Control' => 'public',
     ]));
 
@@ -59,7 +64,9 @@ it('reads responses back from a cache store resolved before the plugin registere
 });
 
 it('preserves end-to-end security headers without replaying connection headers', function () {
-    Route::middleware('craft.web')->get('response-headers', fn () => response('<html>secure</html>', headers: [
+    Route::middleware(
+        'craft.web',
+    )->withLazySession()->get('response-headers', fn () => response('<html>secure</html>', headers: [
         'Cache-Control' => 'public',
         'Content-Security-Policy' => "default-src 'none'",
         'X-Content-Type-Options' => 'nosniff',
@@ -79,7 +86,7 @@ it('preserves end-to-end security headers without replaying connection headers',
 
 it('does not share responses forbidden by cache-control', function (string $policy) {
     $renders = 0;
-    Route::middleware('craft.web')->get('response-private', function () use (&$renders, $policy) {
+    Route::middleware('craft.web')->withLazySession()->get('response-private', function () use (&$renders, $policy) {
         return response('<html>visitor '.++$renders.'</html>', headers: ['Cache-Control' => $policy]);
     });
 
@@ -91,7 +98,10 @@ it('does not share responses forbidden by cache-control', function (string $poli
 it('expires at the collected Craft deadline without publishing a timeless file', function () {
     $renders = 0;
     $expiring = false;
-    Route::middleware(['craft', 'craft.web'])->get('response-expiry', function () use (&$renders, &$expiring) {
+    Route::middleware(['craft', 'craft.web'])->withLazySession()->get('response-expiry', function () use (
+        &$renders,
+        &$expiring,
+    ) {
         if ($expiring) {
             CacheDependencyCollector::addExpiryDate(now()->addSeconds(60));
             CacheDependencyCollector::addExpiryDate(now()->addSeconds(10));
@@ -118,8 +128,8 @@ it('expires at the collected Craft deadline without publishing a timeless file',
     expect(File::allFiles(config('craft.static-cache.disk.path')))->toBeEmpty();
 });
 
-it('restores each visitors CSRF token without publishing placeholders to disk', function () {
-    Route::middleware('craft.web')->get('response-csrf', fn () => response(
+it('does not store pages that contain the visitors CSRF token', function () {
+    Route::middleware('craft.web')->withLazySession()->get('response-csrf', fn () => response(
         '<html><input name="_token" value="'.csrf_token().'"></html>',
         headers: ['Cache-Control' => 'public'],
     ));
@@ -127,16 +137,15 @@ it('restores each visitors CSRF token without publishing placeholders to disk', 
     $this
         ->withSession(['_token' => str_repeat('a', 40)])
         ->get('/response-csrf')
-        ->assertHeader('X-Static-Cache', 'MISS')
+        ->assertHeaderMissing('X-Static-Cache')
         ->assertSee(str_repeat('a', 40));
     $this
         ->withSession(['_token' => str_repeat('b', 40)])
         ->get('/response-csrf')
-        ->assertHeader('X-Static-Cache', 'HIT')
-        ->assertSee(str_repeat('b', 40))
-        ->assertDontSee(str_repeat('a', 40));
+        ->assertHeaderMissing('X-Static-Cache')
+        ->assertSee(str_repeat('b', 40));
 
-    expect(app(CacheEntryRepository::class)->all()->first()->filePath)->toBeNull();
+    expect(app(CacheEntryRepository::class)->count())->toBe(0);
     expect(File::exists(config('craft.static-cache.disk.path')))->toBeFalse();
 });
 
@@ -144,7 +153,10 @@ it('does not cache a render invalidated before its dependencies are registered',
     $invalidate = true;
     $content = 'old content';
 
-    Route::middleware(['craft', 'craft.web'])->get('response-race', function () use (&$invalidate, &$content) {
+    Route::middleware(['craft', 'craft.web'])->withLazySession()->get('response-race', function () use (
+        &$invalidate,
+        &$content,
+    ) {
         CacheDependencyCollector::addTags(['response-race-entry']);
         $response = response('<html>'.$content.'</html>', headers: ['Cache-Control' => 'public']);
 
@@ -166,7 +178,7 @@ it('does not cache a render invalidated before its dependencies are registered',
 });
 
 it('stores tags collected from PHP and cached Twig blocks', function () {
-    Route::middleware(['craft', 'craft.web'])->get('response-tagged', function () {
+    Route::middleware(['craft', 'craft.web'])->withLazySession()->get('response-tagged', function () {
         CacheDependencyCollector::addTags(['element::response-tagged', 'from-php']);
 
         return response(
@@ -192,7 +204,7 @@ it('stores tags collected from PHP and cached Twig blocks', function () {
 
 it('purges entries through the static-cache HTTP cache client', function () {
     foreach (['nav', 'footer'] as $tag) {
-        Route::middleware(['craft', 'craft.web'])->get("response-{$tag}", function () use ($tag) {
+        Route::middleware(['craft', 'craft.web'])->withLazySession()->get("response-{$tag}", function () use ($tag) {
             CacheDependencyCollector::addTags([$tag]);
 
             return response("<html>{$tag}</html>", headers: ['Cache-Control' => 'public']);
@@ -224,3 +236,53 @@ it('purges entries through the static-cache HTTP cache client', function () {
         ->and(File::allFiles(config('craft.static-cache.disk.path')))
         ->toBeEmpty();
 });
+
+it('does not store a page that queues no-cache headers', function () {
+    $renders = 0;
+    Route::middleware(['craft', 'craft.web'])->withLazySession()->get('response-queued-no-cache', function () use (
+        &$renders,
+    ) {
+        ResponseHeaders::noCache();
+
+        return response('<html>render '.++$renders.'</html>', headers: ['Cache-Control' => 'public']);
+    });
+
+    $this
+        ->get('/response-queued-no-cache')
+        ->assertSee('render 1')
+        ->assertHeaderMissing('X-Static-Cache');
+    expect($this->get('/response-queued-no-cache')->headers->hasCacheControlDirective('no-store'))->toBeTrue();
+    $this->get('/response-queued-no-cache')->assertSee('render 3');
+
+    expect(app(CacheEntryRepository::class)->count())
+        ->toBe(0)
+        ->and(File::exists(config('craft.static-cache.disk.path')))
+        ->toBeFalse();
+});
+
+it('stores a page no longer than its own lifetime or its earliest element expiry', function (
+    ?int $elementExpiry,
+    int $ttl,
+) {
+    $renders = 0;
+    Route::middleware(['craft', 'craft.web'])->withLazySession()->get('response-lifetime', function () use (
+        &$renders,
+        $elementExpiry,
+    ) {
+        if ($elementExpiry !== null) {
+            CacheDependencyCollector::addExpiryDate(now()->addSeconds($elementExpiry));
+        }
+
+        return response(renderString('{% expires in 1 hour %}<html>render '.++$renders.'</html>'));
+    });
+
+    $this->get('/response-lifetime')->assertHeader('X-Static-Cache', 'MISS');
+    $this->travel($ttl - 1)->seconds();
+    $this->get('/response-lifetime')->assertHeader('X-Static-Cache', 'HIT')->assertSee('render 1');
+    $this->travel(1)->seconds();
+    app()->forgetScopedInstances();
+    $this->get('/response-lifetime')->assertHeader('X-Static-Cache', 'MISS')->assertSee('render 2');
+})->with([
+    'its own lifetime' => [null, 3600],
+    'an earlier element expiry' => [600, 600],
+]);

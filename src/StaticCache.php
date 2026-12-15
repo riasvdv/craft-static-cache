@@ -11,7 +11,9 @@ use CraftCms\HttpCache\Facades\HttpCache;
 use Illuminate\Cache\CacheManager;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Http\Kernel as KernelContract;
 use Illuminate\Foundation\Console\AboutCommand;
+use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
@@ -22,6 +24,7 @@ use Rias\CraftStaticCache\Commands\StatusCommand;
 use Rias\CraftStaticCache\Commands\WarmCommand;
 use Rias\CraftStaticCache\Data\CachedResponse;
 use Rias\CraftStaticCache\Http\Middleware\CacheStaticResponse;
+use Rias\CraftStaticCache\Http\Middleware\StoreStaticResponse;
 use Rias\CraftStaticCache\Listeners\InvalidateStaticCacheForElement;
 use Rias\CraftStaticCache\Repositories\CacheEntryRepository;
 
@@ -127,6 +130,13 @@ class StaticCache extends Plugin
 
     private function registerMiddleware(): void
     {
+        $kernel = app(KernelContract::class);
+
+        // Global, so it stores responses with their final headers, after Craft has rewritten the request.
+        if ($kernel instanceof Kernel) {
+            $kernel->pushMiddleware(StoreStaticResponse::class);
+        }
+
         $router = app(Router::class);
         $middleware = $router->getMiddlewareGroups()['craft.web'] ?? [];
         $middleware = array_values(array_filter(

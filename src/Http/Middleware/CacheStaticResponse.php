@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Rias\CraftStaticCache\Http\Middleware;
 
 use Closure;
-use CraftCms\Cms\Http\ResponseCacheability;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
@@ -13,11 +12,16 @@ use Illuminate\Support\Facades\Cache;
 use Rias\CraftStaticCache\CacheContextFactory;
 use Rias\CraftStaticCache\CacheState;
 use Rias\CraftStaticCache\Configuration;
-use Rias\CraftStaticCache\Data\CacheContext;
+use Rias\CraftStaticCache\Data\PendingResponse;
 use Rias\CraftStaticCache\Http\StaticCacheProfile;
 use Rias\CraftStaticCache\Stores\StaticCacheStore;
-use Symfony\Component\HttpFoundation\Response;
 
+/**
+ * Serves cached pages and starts the renders {@see StoreStaticResponse} stores.
+ *
+ * It runs in the `craft.web` group, after the session starts, so it can skip signed-in users and restore each
+ * visitor's CSRF token on a hit.
+ */
 readonly class CacheStaticResponse
 {
     public function __construct(
@@ -26,7 +30,6 @@ readonly class CacheStaticResponse
         private CacheContextFactory $cacheContext,
         private StaticCacheStore $store,
         private CacheState $state,
-        private ResponseCacheability $cacheability,
     ) {}
 
     public function handle(Request $request, Closure $next): mixed
@@ -60,44 +63,27 @@ readonly class CacheStaticResponse
         $lock = $cacheStore->lock("static-cache:{$context->key}", 30);
 
         try {
-            return $lock->block($this->config->lockWaitSeconds(), function () use ($context, $next, $request): mixed {
-                return $this->renderAndStore($request, $next, $context);
-            });
+            $lock->block($this->config->lockWaitSeconds());
         } catch (LockTimeoutException) {
             return $next($request);
         }
-    }
 
-    private function renderAndStore(Request $request, Closure $next, CacheContext $context): mixed
-    {
-        $cached = $this->store->get($context);
-
-        if ($cached) {
-            return $cached;
+        try {
+            $cached = $this->store->get($context);
+            $version = $cached ? null : $this->state->version();
+        } catch (LockTimeoutException) {
+            $cached = $version = null;
         }
 
-        $version = $this->state->version();
+        if ($cached || $version === null) {
+            $lock->release();
 
-        if ($version === null) {
-            return $next($request);
+            return $cached ?: $next($request);
         }
 
-        $response = $next($request);
+        // StoreStaticResponse stores the render once its headers are final, and releases the lock.
+        $request->attributes->set(PendingResponse::class, new PendingResponse($context, $version, $lock));
 
-        if ($response instanceof Response && $this->profile->isResponseCacheable($request, $response)) {
-            $tags = array_values(array_unique(['static-cache', ...$this->cacheability->getTags()]));
-            $expiresAt = $this->cacheability->getExpiryDate()?->getTimestamp();
-            $ttl = $expiresAt !== null ? max(0, $expiresAt - now()->getTimestamp()) : null;
-
-            try {
-                if ($this->store->put($context, $response, $tags, $ttl, $version)) {
-                    $response->headers->set('X-Static-Cache', 'MISS');
-                }
-            } catch (LockTimeoutException) {
-                // Keep the rendered response when invalidation holds the mutation lock.
-            }
-        }
-
-        return $response;
+        return $next($request);
     }
 }

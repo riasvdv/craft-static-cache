@@ -71,7 +71,7 @@ The most important options are:
 
 Once `enabled` is set to `true`, the package will cache anonymous `GET` site requests that return a publicly cacheable HTML response. `HEAD` requests can read existing entries but never create them.
 
-Requests are not cached when they are action requests, preview requests, tokenized requests, authenticated requests, or match an excluded URI pattern. Responses are not cached when they are not `200` responses, set cookies, are non-HTML responses, or include `private`, `no-store`, or `no-cache` in `Cache-Control`. Laravel responses default to private; explicitly mark public pages with `Cache-Control: public` in the response or in middleware that runs inside the static cache middleware.
+Requests are not cached when they are action requests, preview requests, tokenized requests, authenticated requests, or match an excluded URI pattern. Responses are not cached when they are not `200` responses, set cookies, are non-HTML responses, or include `private`, `no-store`, or `no-cache` in `Cache-Control`. Laravel responses default to private; explicitly mark public pages with `Cache-Control: public` in the response or in middleware. The static cache checks the final response, after all middleware has run.
 
 These rules live in `Rias\CraftStaticCache\Http\StaticCacheProfile`. To change them, bind your own subclass. The static cache accepts public responses without an explicit lifetime.
 
@@ -99,7 +99,9 @@ public/static/{host}{request-path}/index_{query-string}.html
 
 For example, `/news?page=2` on `example.test` is written to `public/static/example.test/news/index_page=2.html`. The homepage is written to `public/static/example.test/index_.html`.
 
-Responses with a collected expiry deadline or content transformed by a replacer, including CSRF placeholders, are cached only in PHP. They are not published because direct static delivery cannot enforce expiry or restore per-request values. Published files are replaced atomically so readers receive either the complete old response or the complete new response.
+Responses with a collected expiry deadline or content transformed by a replacer are cached only in PHP. They are not published because direct static delivery cannot enforce expiry or restore per-request values. Published files are replaced atomically so readers receive either the complete old response or the complete new response.
+
+Craft marks pages that contain the visitor's CSRF token as uncacheable, so the static cache doesn't store them.
 
 When upgrading from the previous filename layout, clear existing static cache entries and remove any remaining old published files before enabling the updated rewrite rules. Canonical response keys are versioned, so previous payloads are not reused. Apply application security headers at the web-server level as well when serving HTML directly from disk.
 

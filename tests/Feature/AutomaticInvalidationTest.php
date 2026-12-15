@@ -78,7 +78,7 @@ it('invalidates cached entry pages when the entry is saved again', function () {
     // Send the invalidations the setup queued, which would otherwise clear the page after the first request.
     HttpCache::sendInvalidations();
 
-    Route::middleware(['craft', 'craft.web'])->get($path, function () use ($entry) {
+    Route::middleware(['craft', 'craft.web'])->withLazySession()->get($path, function () use ($entry) {
         CacheDependencyCollector::addElement($entry);
 
         return response('<html>Example post</html>', 200, [
@@ -134,10 +134,14 @@ it('applies global invalidation rules even without matching page dependencies', 
     config()->set('craft.static-cache.enabled', true);
     config()->set('craft.static-cache.invalidation.rules.all', ['/global-rule']);
 
-    Route::middleware('craft.web')->get('global-rule', fn () => response('<html>global</html>', headers: [
+    Route::middleware(
+        'craft.web',
+    )->withLazySession()->get('global-rule', fn () => response('<html>global</html>', headers: [
         'Cache-Control' => 'public',
     ]));
-    Route::middleware('craft.web')->get('unrelated-rule', fn () => response('<html>unrelated</html>', headers: [
+    Route::middleware(
+        'craft.web',
+    )->withLazySession()->get('unrelated-rule', fn () => response('<html>unrelated</html>', headers: [
         'Cache-Control' => 'public',
     ]));
 
