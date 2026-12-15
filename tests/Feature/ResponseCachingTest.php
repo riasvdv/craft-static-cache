@@ -8,8 +8,10 @@ use CraftCms\DependencyAwareCache\Dependency\TagDependency;
 use CraftCms\HttpCache\Facades\HttpCache;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Rias\CraftStaticCache\Invalidator;
+use Rias\CraftStaticCache\Jobs\InvalidateStaticCache;
 use Rias\CraftStaticCache\Repositories\CacheEntryRepository;
 use Rias\CraftStaticCache\StaticCache;
 
@@ -286,3 +288,28 @@ it('stores a page no longer than its own lifetime or its earliest element expiry
     'its own lifetime' => [null, 3600],
     'an earlier element expiry' => [600, 600],
 ]);
+
+it('retries purges that time out waiting for the cache lock', function () {
+    Queue::fake();
+    config()->set('craft.static-cache.locks.waitSeconds', 0);
+    Route::middleware(['craft', 'craft.web'])->withLazySession()->get('response-locked', function () {
+        CacheDependencyCollector::addTags(['locked']);
+
+        return response('<html>locked</html>', headers: ['Cache-Control' => 'public']);
+    });
+
+    $this->get('/response-locked')->assertHeader('X-Static-Cache', 'MISS');
+
+    $lock = Cache::lock('static-cache:mutation', 60);
+    expect($lock->get())->toBeTrue();
+    expect(HttpCache::invalidator('static-cache')->invalidateTags(['locked'])->flush())->toBe(0);
+    $lock->release();
+
+    expect(app(CacheEntryRepository::class)->count())->toBe(1);
+    Queue::assertPushed(InvalidateStaticCache::class, function (InvalidateStaticCache $job): bool {
+        app()->call([$job, 'handle']);
+
+        return true;
+    });
+    expect(app(CacheEntryRepository::class)->count())->toBe(0);
+});

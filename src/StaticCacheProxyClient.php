@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace Rias\CraftStaticCache;
 
-use Closure;
 use FOS\HttpCache\ProxyClient\Invalidation\ClearCapable;
 use FOS\HttpCache\ProxyClient\Invalidation\PurgeCapable;
 use FOS\HttpCache\ProxyClient\Invalidation\TagCapable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Rias\CraftStaticCache\Jobs\InvalidateStaticCache;
 
 /**
  * The `static-cache` HTTP cache client, so the static cache can be purged through `HttpCache::invalidator()`
@@ -17,7 +18,7 @@ use FOS\HttpCache\ProxyClient\Invalidation\TagCapable;
  */
 class StaticCacheProxyClient implements ClearCapable, PurgeCapable, TagCapable
 {
-    /** @var list<Closure(): int> */
+    /** @var list<InvalidateStaticCache> */
     private array $queue = [];
 
     public function __construct(
@@ -26,27 +27,28 @@ class StaticCacheProxyClient implements ClearCapable, PurgeCapable, TagCapable
 
     public function invalidateTags(array $tags): static
     {
-        $tags = array_values(array_map(strval(...), $tags));
-        $this->queue[] = fn (): int => $this->invalidator->clearTags($tags);
+        $this->queue[] = new InvalidateStaticCache(tags: array_values(array_map(strval(...), $tags)));
 
         return $this;
     }
 
     public function purge(string $url, array $headers = []): static
     {
-        $this->queue[] = fn (): int => $this->invalidator->clearUrl($url);
+        $this->queue[] = new InvalidateStaticCache(url: $url);
 
         return $this;
     }
 
     public function clear(): static
     {
-        $this->queue[] = fn (): int => $this->invalidator->clearAll();
+        $this->queue[] = new InvalidateStaticCache(all: true);
 
         return $this;
     }
 
     /**
+     * Invalidations that time out waiting for the cache lock are retried on the queue.
+     *
      * @return int The number of cached entries cleared.
      */
     public function flush(): int
@@ -57,7 +59,11 @@ class StaticCacheProxyClient implements ClearCapable, PurgeCapable, TagCapable
         $cleared = 0;
 
         foreach ($queue as $invalidation) {
-            $cleared += $invalidation();
+            try {
+                $cleared += $invalidation->handle($this->invalidator);
+            } catch (LockTimeoutException) {
+                dispatch($invalidation);
+            }
         }
 
         return $cleared;
