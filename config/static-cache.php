@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use CraftCms\Cms\Cms;
-use Rias\CraftStaticCache\Replacers\CsrfTokenReplacer;
 
 return [
     /**
@@ -89,9 +88,7 @@ return [
      * Replacers transform dynamic fragments before storage and after retrieval.
      * Each replacer must implement \Rias\CraftStaticCache\Contracts\Replacer.
      */
-    'replacers' => [
-        CsrfTokenReplacer::class,
-    ],
+    'replacers' => [],
 
     /**
      * Cache warming makes same-site HTTP requests before visitors hit pages.

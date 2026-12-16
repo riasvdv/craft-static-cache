@@ -19,8 +19,7 @@ use Rias\CraftStaticCache\Stores\StaticCacheStore;
 /**
  * Serves cached pages and starts the renders {@see StoreStaticResponse} stores.
  *
- * It runs in the `craft.web` group, after the session starts, so it can skip signed-in users and restore each
- * visitor's CSRF token on a hit.
+ * It runs in the `craft.web` group, after the session starts, so it can skip signed-in users.
  */
 readonly class CacheStaticResponse
 {
